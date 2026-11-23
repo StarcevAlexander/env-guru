@@ -1,0 +1,13 @@
+[package]
+name = "env-guru"
+version = "0.1.0"
+edition = "2024"
+description = "dotenv-style environment configuration for Rust - .env parsing, variable expansion and typed access with defaults, zero dependencies"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/StarcevAlexander/env-guru"
+homepage = "https://github.com/StarcevAlexander/env-guru"
+readme = "README.md"
+keywords = ["env", "dotenv", "configuration", "environment", "12-factor"]
+categories = ["config", "parser-implementations"]
+
+[dependencies]
