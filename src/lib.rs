@@ -1,17 +1,30 @@
+#![deny(missing_docs)]
+
+//! dotenv-style environment handling: .env parsing with quotes and
+//! comments, variable interpolation, and a typed `Env` store with
+//! required/optional getters. Zero dependencies.
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
+/// A .env parse failure with its line number.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ParseError {
+    /// The 1-based line where parsing failed.
     pub line: usize,
+    /// What went wrong.
     pub kind: ParseErrorKind,
 }
 
+/// The specific parse failure.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ParseErrorKind {
+    /// The line had no `=` separator.
     MissingEquals,
+    /// The key was empty or not a valid identifier.
     InvalidKey(String),
+    /// A quoted value was never closed.
     UnterminatedQuote,
 }
 
@@ -33,10 +46,18 @@ impl fmt::Display for ParseErrorKind {
 
 impl std::error::Error for ParseError {}
 
+/// Why a typed variable lookup failed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum VarError {
+    /// The variable is not set.
     Missing(String),
-    Parse { key: String, expected: &'static str },
+    /// Set but not parseable as `expected`.
+    Parse {
+        /// The offending key.
+        key: String,
+        /// The expected type name.
+        expected: &'static str,
+    },
 }
 
 impl fmt::Display for VarError {
@@ -57,6 +78,7 @@ struct RawValue {
     expandable: bool,
 }
 
+/// Parses .env text into a key/value map.
 pub fn parse(input: &str) -> Result<BTreeMap<String, String>, ParseError> {
     let mut raw: BTreeMap<String, RawValue> = BTreeMap::new();
     for (index, line) in input.lines().enumerate() {
@@ -133,6 +155,7 @@ pub fn parse(input: &str) -> Result<BTreeMap<String, String>, ParseError> {
     Ok(map)
 }
 
+/// Expands `$VAR` and `${VAR}` references via `lookup`; `\$` escapes.
 pub fn expand_with(value: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut chars = value.chars().peekable();
@@ -197,16 +220,19 @@ pub fn expand_with(value: &str, lookup: impl Fn(&str) -> Option<String>) -> Stri
     out
 }
 
+/// An in-memory environment: ordered key/value pairs with typed getters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Env {
     vars: BTreeMap<String, String>,
 }
 
 impl Env {
+    /// An empty environment.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Builds from any key/value pair iterable.
     pub fn from_map<I, K, V>(entries: I) -> Self
     where
         I: IntoIterator<Item = (K, V)>,
@@ -221,44 +247,53 @@ impl Env {
         }
     }
 
+    /// Parses .env text (comments, quotes, exports).
     pub fn parse(input: &str) -> Result<Self, ParseError> {
         Ok(Self {
             vars: parse(input)?,
         })
     }
 
+    /// Snapshots the process environment.
     pub fn from_env() -> Self {
         Self {
             vars: std::env::vars().collect(),
         }
     }
 
+    /// Reads and parses a .env file.
     pub fn load(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let text = std::fs::read_to_string(path)?;
         Self::parse(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
+    /// Sets a variable.
     pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.vars.insert(key.into(), value.into());
     }
 
+    /// Adds all variables of `other`, overwriting on collision.
     pub fn merge(&mut self, other: Env) {
         self.vars.extend(other.vars);
     }
 
+    /// The raw value of `key`.
     pub fn get(&self, key: &str) -> Option<&str> {
         self.vars.get(key).map(String::as_str)
     }
 
+    /// The raw value or `default`.
     pub fn get_or<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
         self.get(key).unwrap_or(default)
     }
 
+    /// The raw value or a `Missing` error.
     pub fn require(&self, key: &str) -> Result<&str, VarError> {
         self.get(key)
             .ok_or_else(|| VarError::Missing(key.to_string()))
     }
 
+    /// The value parsed as i64.
     pub fn int(&self, key: &str) -> Result<i64, VarError> {
         let raw = self.require(key)?;
         raw.parse::<i64>().map_err(|_| VarError::Parse {
@@ -267,10 +302,12 @@ impl Env {
         })
     }
 
+    /// The value as i64 or `default`.
     pub fn int_or(&self, key: &str, default: i64) -> i64 {
         self.int(key).unwrap_or(default)
     }
 
+    /// The value parsed as f64.
     pub fn float(&self, key: &str) -> Result<f64, VarError> {
         let raw = self.require(key)?;
         raw.parse::<f64>().map_err(|_| VarError::Parse {
@@ -279,10 +316,12 @@ impl Env {
         })
     }
 
+    /// The value as f64 or `default`.
     pub fn float_or(&self, key: &str, default: f64) -> f64 {
         self.float(key).unwrap_or(default)
     }
 
+    /// The value parsed as bool (true/false/1/0/yes/no).
     pub fn boolean(&self, key: &str) -> Result<bool, VarError> {
         let raw = self.require(key)?;
         parse_bool(raw).ok_or_else(|| VarError::Parse {
@@ -291,18 +330,22 @@ impl Env {
         })
     }
 
+    /// The value as bool or `default`.
     pub fn boolean_or(&self, key: &str, default: bool) -> bool {
         self.boolean(key).unwrap_or(default)
     }
 
+    /// Iterates (key, value) pairs in key order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.vars.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
+    /// Number of variables.
     pub fn len(&self) -> usize {
         self.vars.len()
     }
 
+    /// Whether no variables are set.
     pub fn is_empty(&self) -> bool {
         self.vars.is_empty()
     }
